@@ -51,12 +51,14 @@ type uiOptions struct {
 }
 
 type ViewState struct {
-	Tooltip   string
-	TrayText  string
-	BadgeText string
-	Tone      color.RGBA
-	TrayMenu  []MenuItem
-	BallMenu  []MenuItem
+	Tooltip    string
+	TrayText   string
+	BadgeText  string
+	Charging   bool
+	HasPercent bool
+	Tone       color.RGBA
+	TrayMenu   []MenuItem
+	BallMenu   []MenuItem
 }
 
 func buildViewState(s battery.Snapshot, opts uiOptions) ViewState {
@@ -154,12 +156,14 @@ func buildViewState(s battery.Snapshot, opts uiOptions) ViewState {
 	}
 
 	return ViewState{
-		Tooltip:   Description(s),
-		TrayText:  digits(s),
-		BadgeText: badgeText(s),
-		Tone:      tone(s),
-		TrayMenu:  trayMenu,
-		BallMenu:  ballMenu,
+		Tooltip:    Description(s),
+		TrayText:   digits(s),
+		BadgeText:  badgeText(s),
+		Charging:   s.Status == battery.Ready && s.Charge == battery.Charging,
+		HasPercent: s.HasPercent(),
+		Tone:       tone(s),
+		TrayMenu:   trayMenu,
+		BallMenu:   ballMenu,
 	}
 }
 

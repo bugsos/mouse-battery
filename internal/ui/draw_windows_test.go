@@ -25,7 +25,9 @@ func TestWindowsGDIPlusRenderOverlayAndTray(t *testing.T) {
 		{Status: battery.Ready, Percent: 8},
 		{Status: battery.Ready, Percent: 15},
 		{Status: battery.Ready, Percent: 85},
-		{Status: battery.Ready, Percent: 100},
+		{Status: battery.Ready, Percent: 100, Charge: battery.Full},
+		{Status: battery.Ready, Percent: battery.PercentUnknown, Charge: battery.Charging},
+		{Status: battery.Ready, Percent: 65, Charge: battery.Charging},
 	}
 
 	for _, dpi := range []uint32{96, 144, 192} {
@@ -88,7 +90,7 @@ func exportPreviewSheet(t *testing.T, snaps []battery.Snapshot, outPath string) 
 	dpis := []uint32{96, 144, 192}
 	halfH := 180
 	trayH := 200
-	img := image.NewRGBA(image.Rect(0, 0, 680, halfH*2+trayH))
+	img := image.NewRGBA(image.Rect(0, 0, 920, halfH*2+trayH))
 	for y := 0; y < img.Bounds().Dy(); y++ {
 		for x := 0; x < img.Bounds().Dx(); x++ {
 			switch {
@@ -123,7 +125,7 @@ func exportPreviewSheet(t *testing.T, snaps []battery.Snapshot, outPath string) 
 	yTray := halfH*2 + 12
 	for _, size := range []int32{16, 24, 32} {
 		x1 := 14
-		x2 := 260
+		x2 := 340
 		for _, snap := range snaps {
 			vs := buildViewState(snap, uiOptions{hasOverlay: true, overlayVisible: true})
 			surf, err := createDIBSurface(size, size)

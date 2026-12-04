@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -40,6 +41,7 @@ var (
 	procGdipStartPathFigure            = modGdiplus.NewProc("GdipStartPathFigure")
 	procGdipClosePathFigure            = modGdiplus.NewProc("GdipClosePathFigure")
 	procGdipAddPathBeziers             = modGdiplus.NewProc("GdipAddPathBeziers")
+	procGdipAddPathPolygon             = modGdiplus.NewProc("GdipAddPathPolygon")
 	procGdipFillPath                   = modGdiplus.NewProc("GdipFillPath")
 	procGdipCreateFontFromLogfontW     = modGdiplus.NewProc("GdipCreateFontFromLogfontW")
 	procGdipDeleteFont                 = modGdiplus.NewProc("GdipDeleteFont")
@@ -328,6 +330,38 @@ func fillRoundedBorder(graphics uintptr, x, y, w, h, r, borderWidth float32, c u
 	procGdipFillPath.Call(graphics, brush, path)
 }
 
+// fillChargingBolt draws a sharp, optically centered lightning bolt polygon.
+func fillChargingBolt(graphics uintptr, cx, cy, height float32, c uint32) {
+	if height <= 0 {
+		return
+	}
+	w := height * 0.68
+	x0 := cx - w/2
+	y0 := cy - height/2
+	pts := [6]gpPointF{
+		{X: x0 + w*0.58, Y: y0 + height*0.00},
+		{X: x0 + w*0.08, Y: y0 + height*0.56},
+		{X: x0 + w*0.47, Y: y0 + height*0.56},
+		{X: x0 + w*0.42, Y: y0 + height*1.00},
+		{X: x0 + w*0.92, Y: y0 + height*0.44},
+		{X: x0 + w*0.53, Y: y0 + height*0.44},
+	}
+
+	var path uintptr
+	if st, _, _ := procGdipCreatePath.Call(fillModeAlternate, uintptr(unsafe.Pointer(&path))); st != 0 || path == 0 {
+		return
+	}
+	defer procGdipDeletePath.Call(path)
+	procGdipAddPathPolygon.Call(path, uintptr(unsafe.Pointer(&pts[0])), uintptr(len(pts)))
+
+	var brush uintptr
+	if st, _, _ := procGdipCreateSolidFill.Call(uintptr(c), uintptr(unsafe.Pointer(&brush))); st != 0 || brush == 0 {
+		return
+	}
+	defer procGdipDeleteBrush.Call(brush)
+	procGdipFillPath.Call(graphics, brush, path)
+}
+
 func measureText(graphics, font, format uintptr, text []uint16) gpRectF {
 	layout := gpRectF{X: 0, Y: 0, Width: 2048, Height: 2048}
 	var bounds gpRectF
@@ -456,23 +490,49 @@ func renderOverlayDIB(vs ViewState, dpi uint32) (*dibSurface, error) {
 	borderW := float32(math.Max(1.0, math.Round(scale)))
 
 	// Translucent white fill + subtle border matching the original battery pill design.
+	borderColor := argb(61, 67, 84, 77)
+	nubColor := argb(99, 112, 127, 119)
+	if vs.Charging {
+		borderColor = argb(96, vs.Tone.R, vs.Tone.G, vs.Tone.B)
+		nubColor = argb(132, vs.Tone.R, vs.Tone.G, vs.Tone.B)
+	}
 	fillRoundedRect(g, bodyX, bodyY, bodyW, bodyH, bodyR, argb(227, 255, 255, 255))
-	fillRoundedBorder(g, bodyX, bodyY, bodyW, bodyH, bodyR, borderW, argb(61, 67, 84, 77))
+	fillRoundedBorder(g, bodyX, bodyY, bodyW, bodyH, bodyR, borderW, borderColor)
 
 	// Right-side battery terminal nub.
 	nubX := bodyX + bodyW + gap
 	nubY := (float32(h) - nubH) / 2
-	fillRoundedRect(g, nubX, nubY, nubW, nubH, nubR, argb(99, 112, 127, 119))
+	fillRoundedRect(g, nubX, nubY, nubW, nubH, nubR, nubColor)
 
-	// Digits / percentage centered inside the pill body.
-	textInsetX := 3.0 * s
-	textRect := gpRectF{
-		X:      bodyX + textInsetX,
-		Y:      bodyY - 0.8*s, // compensate Segoe UI top internal leading for optical cap-height centering
-		Width:  bodyW - 2*textInsetX,
-		Height: bodyH,
+	// Charging bolt icon or percentage digits centered inside the pill body.
+	switch {
+	case vs.Charging && !vs.HasPercent:
+		fillChargingBolt(g, bodyX+bodyW/2, bodyY+bodyH/2, bodyH*0.64, argbFromColor(vs.Tone))
+	case vs.Charging && vs.HasPercent:
+		boltH := bodyH * 0.48
+		boltW := boltH * 0.68
+		leftPad := 4.0 * s
+		boltCX := bodyX + leftPad + boltW/2
+		fillChargingBolt(g, boltCX, bodyY+bodyH/2, boltH, argbFromColor(vs.Tone))
+		text := strings.TrimPrefix(vs.BadgeText, "⚡")
+		textX := bodyX + leftPad + boltW + 1.5*s
+		textRect := gpRectF{
+			X:      textX,
+			Y:      bodyY - 0.8*s,
+			Width:  bodyX + bodyW - 3.0*s - textX,
+			Height: bodyH,
+		}
+		drawFittedText(g, surf.hdc, text, textRect, 15.5*scale, fwSemiBold, argbFromColor(vs.Tone), textRenderingHintAntiAliasFit)
+	default:
+		textInsetX := 3.0 * s
+		textRect := gpRectF{
+			X:      bodyX + textInsetX,
+			Y:      bodyY - 0.8*s, // compensate Segoe UI top internal leading for optical cap-height centering
+			Width:  bodyW - 2*textInsetX,
+			Height: bodyH,
+		}
+		drawFittedText(g, surf.hdc, vs.BadgeText, textRect, 17.0*scale, fwSemiBold, argbFromColor(vs.Tone), textRenderingHintAntiAliasFit)
 	}
-	drawFittedText(g, surf.hdc, vs.BadgeText, textRect, 17.0*scale, fwSemiBold, argbFromColor(vs.Tone), textRenderingHintAntiAliasFit)
 
 	return surf, nil
 }
@@ -489,6 +549,11 @@ func drawTrayGraphics(g, hdc uintptr, vs ViewState, size int32) {
 	radius := side * 0.24
 
 	fillRoundedRect(g, 0, float32(pillY), float32(side), float32(pillH), float32(radius), argbFromColor(vs.Tone))
+
+	if vs.Charging && !vs.HasPercent {
+		fillChargingBolt(g, float32(side/2), float32(side/2), float32(side*0.70), argb(255, 255, 255, 255))
+		return
+	}
 
 	insetX := math.Max(1.0, math.Round(side*0.10))
 	if vs.TrayText == "—" {

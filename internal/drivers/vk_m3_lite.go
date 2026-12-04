@@ -42,35 +42,59 @@ func vkConnection(info *hid.DeviceInfo) string {
 	return ""
 }
 
-var errDifferentVK = errors.New("receiver reported a different mouse model")
+var (
+	errDifferentVK    = errors.New("receiver reported a different mouse model")
+	errDisconnectedVK = errors.New("receiver reported mouse disconnected")
+)
 
-func vkPercent(report []byte) (int, bool, error) {
+// vkSample parses a 0x10 device-info reply from a VK M3 Lite mouse or 2.4 GHz receiver.
+// Layout after stripping optional leading report ID 0:
+//
+//	body[4:8]  product_id ("M220")
+//	body[12]   charge state: 0 = discharging, 1 = charging, 2 = full
+//	body[13]   battery level (0-100); firmware reports a placeholder 100 while charging
+//	body[14]   connect state: 0 = offline/disconnected, 1 = online
+func vkSample(report []byte) (battery.Sample, bool, error) {
 	body := bytes.TrimPrefix(report, []byte{0})
-	if len(body) < 14 || body[0] != 0x10 || body[1] != 0 {
-		return 0, false, nil
+	if len(body) < 15 || body[0] != 0x10 || body[1] != 0 {
+		return battery.Sample{}, false, nil
 	}
 	if string(body[4:8]) != "M220" {
-		return 0, true, errDifferentVK
+		return battery.Sample{}, true, errDifferentVK
 	}
-	if body[13] > 100 {
-		return 0, true, fmt.Errorf("VK M3 Lite 电量字段无效 (%d)", body[13])
+	if body[14] == 0 {
+		return battery.Sample{}, true, errDisconnectedVK
 	}
-	return int(body[13]), true, nil
+	switch body[12] {
+	case 1:
+		// VK M3 Lite firmware fixes body[13] to 100 while charging and does not expose real percentage.
+		return battery.Sample{Percent: battery.PercentUnknown, Charge: battery.Charging}, true, nil
+	case 2:
+		if body[13] > 100 {
+			return battery.Sample{}, true, fmt.Errorf("VK M3 Lite 电量字段无效 (%d)", body[13])
+		}
+		return battery.Sample{Percent: int(body[13]), Charge: battery.Full}, true, nil
+	default:
+		if body[13] > 100 {
+			return battery.Sample{}, true, fmt.Errorf("VK M3 Lite 电量字段无效 (%d)", body[13])
+		}
+		return battery.Sample{Percent: int(body[13]), Charge: battery.Discharging}, true, nil
+	}
 }
 
-func readVK(ctx context.Context, path string) (int, error) {
+func readVK(ctx context.Context, path string) (battery.Sample, error) {
 	ctx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
 	defer cancel()
 	req := make([]byte, 33)
 	req[1] = 0x10
-	var percent int
+	var sample battery.Sample
 	var replyErr error
 	err := transport.Exchange(ctx, path, req, func(report []byte) bool {
 		var matched bool
-		percent, matched, replyErr = vkPercent(report)
+		sample, matched, replyErr = vkSample(report)
 		return matched
 	})
-	return percent, errors.Join(err, replyErr)
+	return sample, errors.Join(err, replyErr)
 }
 
 func (v *vkM3Lite) discover(ctx context.Context, scan *transport.Scan) ([]battery.Device, error) {
@@ -84,8 +108,8 @@ func (v *vkM3Lite) discover(ctx context.Context, scan *transport.Scan) ([]batter
 			continue
 		}
 		path := info.Path
-		percent, readErr := readVK(ctx, path)
-		if errors.Is(readErr, errDifferentVK) {
+		sample, readErr := readVK(ctx, path)
+		if errors.Is(readErr, errDifferentVK) || errors.Is(readErr, errDisconnectedVK) {
 			continue
 		}
 		if readErr != nil && !v.verified[path] {
@@ -96,7 +120,7 @@ func (v *vkM3Lite) discover(ctx context.Context, scan *transport.Scan) ([]batter
 		found = append(found, battery.Device{
 			ID: "vk-m3-lite/" + path, Name: "VK M3 Lite", Connection: connection,
 			// This protocol returns model identity and charge in the same reply.
-			Read: func(context.Context) (int, error) { return percent, readErr },
+			Read: func(context.Context) (battery.Sample, error) { return sample, readErr },
 		})
 	}
 	v.verified = next

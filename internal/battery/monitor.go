@@ -53,12 +53,14 @@ func (m *Monitor) sample(ctx context.Context, selected Entry) (Snapshot, error) 
 			continue
 		}
 		snapshot.Selected = snapshot.Devices[i]
-		n, readErr := device.ReadBattery(ctx)
+		sample, readErr := device.ReadBattery(ctx)
 		if readErr != nil {
 			snapshot.Status = Unavailable
 			return snapshot, readErr
 		}
-		snapshot.Status, snapshot.Percent = Ready, n
+		snapshot.Status = Ready
+		snapshot.Percent = sample.Percent
+		snapshot.Charge = sample.Charge
 		break
 	}
 	return snapshot, err
@@ -89,5 +91,9 @@ func (m *Monitor) Run(ctx context.Context, publish func(Snapshot)) {
 }
 
 func (s Snapshot) Same(other Snapshot) bool {
-	return s.Selected == other.Selected && s.Status == other.Status && s.Percent == other.Percent && slices.Equal(s.Devices, other.Devices)
+	return s.Selected == other.Selected &&
+		s.Status == other.Status &&
+		s.Percent == other.Percent &&
+		s.Charge == other.Charge &&
+		slices.Equal(s.Devices, other.Devices)
 }

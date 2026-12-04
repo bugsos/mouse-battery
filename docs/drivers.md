@@ -21,7 +21,7 @@ func init() { register(discoverDemo) }
 func discoverDemo(ctx context.Context, scan *transport.Scan) ([]battery.Device, error) {
     return []battery.Device{{
         ID: "demo/one", Name: "Demo Mouse", Connection: "演示",
-        Read: func(context.Context) (int, error) { return 42, nil },
+        Read: func(context.Context) (battery.Sample, error) { return battery.Sample{Percent: 42}, nil },
     }}, nil
 }
 ```
